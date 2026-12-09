@@ -100,7 +100,7 @@ python -B -m unittest discover -s tests -p "test_*.py" -v
 node --test tests/*.test.js
 ```
 
-CI 显式运行公开策略及行为检查，覆盖 Windows、Linux、macOS，Python 3.11/3.14 和 Node 22。
+CI 显式运行公开策略及行为检查，覆盖 Windows、Linux、macOS，Python 3.13/3.14 和 Node 22。
 公开策略解析 JSON、校验插件集合、拒绝额外记忆文件和具体机器路径，扫描特定凭据格式且不打印命中载荷。
 它不等于完整的机密信息分类器。
 

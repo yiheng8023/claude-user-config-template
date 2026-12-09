@@ -128,7 +128,7 @@ node --test tests/*.test.js
 ```
 
 CI runs the explicit public gate and behavioral checks on Windows, Linux and
-macOS with Python 3.11/3.14 and Node 22. The public gate parses JSON, validates
+macOS with Python 3.13/3.14 and Node 22. The public gate parses JSON, validates
 plugin-set consistency, rejects extra memory files and concrete machine paths,
 and checks selected credential formats without printing matched payloads.
 It is not a complete confidential-information classifier.
