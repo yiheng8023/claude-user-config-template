@@ -28,6 +28,38 @@ class VerifyTests(unittest.TestCase):
         (self.root/'config/plugins.example.json').write_text('{broken')
         self.assertTrue(any('invalid JSON' in e for e in verify.validate(self.root,False)))
     def test_secret_diagnostic_never_contains_payload(self):
-        secret='sk-'+'A'*32;(self.root/'note.md').write_text(secret)
-        errors=verify.validate(self.root,False);self.assertTrue(errors);self.assertTrue(all(secret not in e for e in errors))
+        secrets=['sk-'+'A'*32,'sk-proj-'+'A'*20,'sk-or-v1-'+'A'*20,'AIza'+'B'*35,'hf_'+'C'*24,'npm_'+'D'*24]
+        for secret in secrets:
+            with self.subTest(prefix=secret[:7]):
+                (self.root/'note.md').write_text(secret,encoding='utf-8')
+                errors=verify.validate(self.root,False)
+                self.assertTrue(errors)
+                self.assertTrue(all(secret not in e for e in errors))
+    def test_missing_hook_script_is_rejected(self):
+        self.write('config/settings.example.json',{'hooks':{'SessionStart':[{'hooks':[{'command':'node "__CLAUDE_HOME__/hooks/missing.js"'}]}]}})
+        self.assertIn('missing hook script: hooks/missing.js',verify.validate(self.root,False))
+    def test_nonempty_guarded_permissions_are_rejected(self):
+        (self.root/'hooks').mkdir(exist_ok=True)
+        self.write('hooks/guarded-fields.json',{'env':{},'permissions_allow':['Bash(*)']})
+        self.assertIn('nonempty guarded permissions_allow: hooks/guarded-fields.json',verify.validate(self.root,False))
+    def test_broken_relative_link_is_rejected(self):
+        (self.root/'commands').mkdir(exist_ok=True)
+        (self.root/'commands'/'demo.md').write_text('See [ref](./missing.md)\n',encoding='utf-8')
+        self.assertIn('broken relative link: commands/demo.md -> ./missing.md',verify.validate(self.root,False))
+    def test_public_rejects_memory_sync_hook(self):
+        (self.root/'hooks').mkdir(exist_ok=True)
+        (self.root/'hooks'/'memory-sync.js').write_text('// private hook\n',encoding='utf-8')
+        self.assertIn('private hook not allowed in public repo: hooks/memory-sync.js',verify.validate(self.root,True))
+        self.assertEqual(verify.validate(self.root,False),[])
+    def test_undeclared_custom_marketplace_is_rejected(self):
+        self.write('config/plugins.example.json',{'plugins':['tool@custom-market']})
+        self.write('config/settings.example.json',{'enabledPlugins':{'tool@custom-market':True}})
+        self.assertIn('undeclared marketplace: custom-market',verify.validate(self.root,False))
+    def test_agent_frontmatter_validation(self):
+        (self.root/'agents').mkdir(exist_ok=True)
+        (self.root/'agents'/'bad.md').write_text('---\nname: bad\n---\nbody\n',encoding='utf-8')
+        (self.root/'agents'/'good.md').write_text('---\nname: good\ndescription: valid agent\n---\nbody\n',encoding='utf-8')
+        errors=verify.validate(self.root,False)
+        self.assertIn('invalid agent frontmatter: agents/bad.md',errors)
+        self.assertNotIn('invalid agent frontmatter: agents/good.md',errors)
 if __name__=='__main__':unittest.main()

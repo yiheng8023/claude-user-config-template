@@ -109,11 +109,12 @@ def write_file(path: Path, content: bytes, *, dry_run=False, overwrite=True, exp
     return True
 
 
-def prepare_mcp(manifest: dict, existing: dict) -> tuple[dict, list[str]]:
+def prepare_mcp(manifest: dict, existing: dict, *, platform: str | None = None) -> tuple[dict, list[str]]:
     result = copy.deepcopy(existing)
     servers = result.get("mcpServers", {})
     if not isinstance(servers, dict) or not isinstance(manifest.get("mcpServers", {}), dict):
         raise ValueError("mcpServers must be an object")
+    target_platform = sys.platform if platform is None else platform
     skipped = []
     for name, server in manifest.get("mcpServers", {}).items():
         if not isinstance(server, dict):
@@ -125,6 +126,12 @@ def prepare_mcp(manifest: dict, existing: dict) -> tuple[dict, list[str]]:
         if any(not os.environ.get(key) for key in refs):
             skipped.append(name)
             continue
+        if target_platform == "win32" and clean.get("command") in {"npx", "uvx"}:
+            raw_args = clean.get("args", [])
+            if not isinstance(raw_args, list):
+                raise ValueError("MCP args must be a list")
+            clean["args"] = ["/c", clean["command"], *raw_args]
+            clean["command"] = "cmd"
         servers[name] = clean
     if servers or "mcpServers" in result:
         result["mcpServers"] = servers
@@ -170,11 +177,13 @@ def install(root: Path, claude_home: Path, mcp_config: Path, *, dry_run=False, o
         desktop_before = desktop_target.read_bytes() if desktop_target.exists() else None
     # Preflight all sources and targets before changing any live files.
     files = []
-    for name in ("CLAUDE.md", "statusline.js", "commands", "hooks"):
+    for name in ("CLAUDE.md", "statusline.js", "rules", "agents", "commands", "skills", "hooks"):
         source = root / name
+        if not source.exists():
+            continue
         candidates = source.rglob("*") if source.is_dir() else [source]
         for file in sorted(candidates):
-            if file.name == "README.md" or file.name.startswith(".") or not file.is_file():
+            if (file.name == "README.md" and file.parent == source) or file.name.startswith(".") or not file.is_file():
                 continue
             safe_path(file)
             target = claude_home / file.relative_to(root)

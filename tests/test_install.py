@@ -103,5 +103,39 @@ class InstallTests(unittest.TestCase):
         except OSError:self.skipTest('OS does not permit test symlinks')
         with self.assertRaises(ValueError):self.run_install(overwrite_files=True)
         self.assertFalse((self.live/'CLAUDE.md').exists());self.assertEqual(list(outside.iterdir()),[])
+    def test_rules_agents_and_skills_deploy_skipping_only_top_readme(self):
+        for rel,content in [
+            ('rules/hygiene.md','rule'),
+            ('rules/README.md','skip'),
+            ('agents/scout.md','---\nname: scout\ndescription: demo\n---\n'),
+            ('agents/README.md','skip'),
+            ('skills/README.md','skip'),
+            ('skills/demo/SKILL.md','skill'),
+            ('skills/demo/README.md','keep nested'),
+        ]:
+            file=self.root/rel;file.parent.mkdir(parents=True,exist_ok=True);file.write_text(content,encoding='utf-8')
+        self.run_install()
+        self.assertTrue((self.live/'rules'/'hygiene.md').exists())
+        self.assertFalse((self.live/'rules'/'README.md').exists())
+        self.assertTrue((self.live/'agents'/'scout.md').exists())
+        self.assertFalse((self.live/'agents'/'README.md').exists())
+        self.assertFalse((self.live/'skills'/'README.md').exists())
+        self.assertTrue((self.live/'skills'/'demo'/'SKILL.md').exists())
+        self.assertTrue((self.live/'skills'/'demo'/'README.md').exists())
+    def test_prepare_mcp_wraps_npx_uvx_on_windows_only(self):
+        manifest={'mcpServers':{
+            'pw':{'command':'npx','args':['-y','pkg']},
+            'ft':{'command':'uvx','args':['mcp-server-fetch']},
+            'keep':{'command':'npx','args':['-y','new-pkg']},
+        }}
+        existing={'mcpServers':{'keep':{'command':'npx','args':['-y','existing-pkg']}}}
+        win_result,win_skipped=install.prepare_mcp(manifest,existing,platform='win32')
+        self.assertEqual(win_skipped,[])
+        self.assertEqual(win_result['mcpServers']['pw'],{'command':'cmd','args':['/c','npx','-y','pkg']})
+        self.assertEqual(win_result['mcpServers']['ft'],{'command':'cmd','args':['/c','uvx','mcp-server-fetch']})
+        self.assertEqual(win_result['mcpServers']['keep'],{'command':'npx','args':['-y','existing-pkg']})
+        linux_result,_=install.prepare_mcp(manifest,existing,platform='linux')
+        self.assertEqual(linux_result['mcpServers']['pw'],{'command':'npx','args':['-y','pkg']})
+        self.assertEqual(linux_result['mcpServers']['ft'],{'command':'uvx','args':['mcp-server-fetch']})
 
 if __name__=='__main__':unittest.main()

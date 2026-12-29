@@ -18,6 +18,9 @@ settings.json
 /telemetry/
 /cache/
 /backups/
+/tasks/
+/plans/
+/ide/
 history.jsonl
 *.log
 *.sqlite
@@ -29,7 +32,5 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
-
-# Local desktop credentials and deployment backups
 config/claude_desktop_config.json
 *.bak-*
