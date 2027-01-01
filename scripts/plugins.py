@@ -14,31 +14,38 @@ plugin bodies themselves.
 
 Requires the `claude` CLI on PATH. Versions are not pinned here: the active
 marketplace snapshot decides. Marketplace/ref choices belong to configuration.
-Non-official marketplaces never receive implicit -y unless --yes is passed.
+Marketplace commands require explicit --yes. Repeat --only ID to narrow selection.
 """
 from __future__ import annotations
 
+import argparse
 import json
+import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "config" / "plugins.example.json"
 SETTINGS_EXAMPLE = ROOT / "config" / "settings.example.json"
 CLAUDE_HOME = Path.home() / ".claude"
-TRUSTED_AUTO_ACCEPT_MARKETPLACES = frozenset({"claude-plugins-official"})
+OFFICIAL_MARKETPLACE = "claude-plugins-official"
 
 
 def load_manifest(include_optional: bool = False) -> list[str]:
     data = json.loads(MANIFEST.read_text(encoding="utf-8-sig"))
-    plugins = data.get("plugins", [])
-    if include_optional:
-        plugins = [*plugins, *data.get("optionalPlugins", [])]
-    if not isinstance(plugins, list) or not all(isinstance(p, str) for p in plugins):
-        raise SystemExit("plugins.example.json: 'plugins' must be a list of strings")
-    return plugins
+    if not isinstance(data, dict):
+        raise SystemExit("Expected a plugin manifest object")
+    defaults, optional = data.get("plugins", []), data.get("optionalPlugins", [])
+    for group in (defaults, optional):
+        if not isinstance(group, list) or not all(
+            isinstance(p, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9_][A-Za-z0-9_.-]*", p)
+            and not p.endswith(("@builtin", "@synced")) for p in group
+        ):
+            raise SystemExit("Invalid installable plugin ID list")
+    if len(set(defaults + optional)) != len(defaults) + len(optional):
+        raise SystemExit("Duplicate plugin IDs")
+    return defaults + optional if include_optional else defaults
 
 
 def load_extra_marketplaces() -> dict[str, dict]:
@@ -134,7 +141,9 @@ def installed_from_cli() -> dict[str, dict]:
     if proc.returncode != 0:
         raise RuntimeError((proc.stderr or proc.stdout or "").strip() or "claude plugin list failed")
     data = json.loads(proc.stdout)
-    entries = data if isinstance(data, list) else data.get("installed", [])
+    entries = data.get("installed") if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        raise ValueError("Unrecognized plugin inventory")
     return {
         e["id"]: e
         for e in entries
@@ -142,7 +151,7 @@ def installed_from_cli() -> dict[str, dict]:
         and isinstance(e.get("id"), str)
         and e.get("id")
         and e.get("scope") == "user"
-        and not e["id"].endswith("@builtin")
+        and not e["id"].endswith(("@builtin", "@synced"))
     }
 
 
@@ -153,6 +162,8 @@ def installed_from_files() -> dict[str, dict]:
     if registry.exists():
         data = json.loads(registry.read_text(encoding="utf-8-sig"))
         for name, records in (data.get("plugins") or {}).items():
+            if name.endswith(("@builtin", "@synced")):
+                continue
             for rec in records:
                 if rec.get("scope") != "user":
                     continue
@@ -165,7 +176,8 @@ def installed_from_files() -> dict[str, dict]:
         except Exception:
             enabled = {}
     for name, rec in out.items():
-        rec["enabled"] = bool(enabled.get(name, False))
+        value = enabled.get(name) if isinstance(enabled, dict) else None
+        rec["enabled"] = value if isinstance(value, bool) else None
     return out
 
 
@@ -178,11 +190,22 @@ def installed_plugins() -> dict[str, dict]:
 
 
 def main() -> int:
-    args = sys.argv[1:]
-    install = "--install" in args
-    dry_run = "--dry-run" in args
-    auto_yes = "--yes" in args
-    desired = load_manifest("--include-optional" in args)
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="report user-scope drift (default)")
+    mode.add_argument("--install", action="store_true", help="install missing and enable disabled selections")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--include-optional", action="store_true")
+    selection.add_argument("--only", action="append", metavar="ID", help="select a declared plugin ID (repeatable)")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--yes", action="store_true", help="accept marketplace commands for selected installs")
+    args = parser.parse_args()
+    install, dry_run, auto_yes = args.install, args.dry_run, args.yes
+    desired = load_manifest(args.include_optional or bool(args.only))
+    if args.only:
+        if set(args.only) - set(desired):
+            parser.error("--only expects a full ID declared in plugins or optionalPlugins")
+        desired = [p for p in desired if p in args.only]
     if not desired:
         print("No plugins declared for this selection.")
         return 0
@@ -190,8 +213,7 @@ def main() -> int:
     custom_markets = sorted({
         m for p in desired
         if (m := plugin_marketplace(p))
-        and m not in TRUSTED_AUTO_ACCEPT_MARKETPLACES
-        and m != "builtin"
+        and m != OFFICIAL_MARKETPLACE
     })
     missing_markets: list[str] = []
     declared_markets: dict[str, dict] = {}
@@ -204,24 +226,30 @@ def main() -> int:
 
     missing = [p for p in desired if p not in installed]
     disabled = [p for p in desired if p in installed and installed[p].get("enabled") is False]
+    unknown = [p for p in desired if p in installed and not isinstance(installed[p].get("enabled"), bool)]
     extra = sorted(p for p in installed if p not in desired)
 
-    print(f"declared={len(desired)} installed={len(installed)} missing={len(missing)} disabled={len(disabled)}")
+    print(f"declared={len(desired)} installed={len(installed)} missing={len(missing)} disabled={len(disabled)} unknown={len(unknown)}")
     for m in missing_markets:
         print(f"  MISSING MARKETPLACE {m}")
     for p in desired:
         rec = installed.get(p)
         if rec is None:
             print(f"  MISSING  {p}")
+        elif p in unknown:
+            print(f"  UNKNOWN  {p}")
         elif rec.get("enabled") is False:
             print(f"  DISABLED {p}  ({rec.get('version')})")
         else:
             print(f"  OK       {p}  ({rec.get('version')})")
     if extra:
-        print("installed but not declared (left untouched):")
+        print("outside this selection (left untouched):")
         for p in extra:
             print(f"  EXTRA    {p}  ({installed[p].get('version')})")
 
+    if unknown:
+        print("Cannot verify enablement. Check the CLI registry before changing plugins.")
+        return 1
     if not install:
         return 1 if (missing or disabled or missing_markets) else 0
 
@@ -261,8 +289,7 @@ def main() -> int:
         for p in missing:
             if plugin_marketplace(p) in unready_markets:
                 continue
-            use_yes = auto_yes or (plugin_marketplace(p) in TRUSTED_AUTO_ACCEPT_MARKETPLACES)
-            yes_flag = " -y" if use_yes else ""
+            yes_flag = " -y" if auto_yes else ""
             print(f"[dry-run] claude plugin install {p} --scope user{yes_flag}")
         for p in disabled:
             print(f"[dry-run] claude plugin enable {p} --scope user")
@@ -272,7 +299,7 @@ def main() -> int:
         if plugin_marketplace(p) in unready_markets:
             continue
         cmd_args = ["install", p, "--scope", "user"]
-        if auto_yes or (plugin_marketplace(p) in TRUSTED_AUTO_ACCEPT_MARKETPLACES):
+        if auto_yes:
             cmd_args.append("-y")
         proc = run_claude(cmd_args)
         ok = proc.returncode == 0
@@ -287,6 +314,19 @@ def main() -> int:
         if not ok:
             failed = True
             print((proc.stderr or proc.stdout or "").strip()[:500])
+    if not failed and (missing or disabled or missing_markets):
+        try:
+            observed = installed_from_cli()
+        except (ValueError, OSError, RuntimeError):
+            print("FAILED verification: cannot read CLI inventory")
+            return 1
+        for p in desired:
+            if observed.get(p, {}).get("enabled") is not True:
+                print(f"FAILED verification: {p} not enabled at user scope")
+                failed = True
+        if missing_markets and set(missing_markets) - registered_marketplaces():
+            print("FAILED marketplace verification")
+            failed = True
     return 1 if failed else 0
 
 

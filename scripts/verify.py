@@ -73,6 +73,12 @@ def files(root):
     return sorted(p for p in root.rglob('*') if '.git' not in p.parts and '__pycache__' not in p.parts and p.is_file())
 
 
+def installable_id(value):
+    return (isinstance(value, str)
+            and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9_][A-Za-z0-9_.-]*', value)
+            and not value.endswith(('@builtin', '@synced')))
+
+
 def validate(root: Path, public: bool) -> list[str]:
     errors=[]
     for name in REQUIRED:
@@ -107,7 +113,7 @@ def validate(root: Path, public: bool) -> list[str]:
         errors.append('settings/plugin manifest must be objects');return errors
     plugins=manifest.get('plugins',[]);enabled=settings.get('enabledPlugins',{})
     plugins_synced=False
-    if not isinstance(plugins,list) or not all(isinstance(p,str) and re.fullmatch(r'[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+',p) for p in plugins):
+    if not isinstance(plugins,list) or not all(installable_id(p) for p in plugins):
         errors.append('invalid plugin IDs')
     elif len(plugins)!=len(set(plugins)) or not isinstance(enabled,dict) or set(plugins)!={k for k,v in enabled.items() if v is True}:
         errors.append('plugin manifest and enabledPlugins differ')
@@ -115,7 +121,7 @@ def validate(root: Path, public: bool) -> list[str]:
         plugins_synced=True
     optional=manifest.get('optionalPlugins',[])
     optional_valid=False
-    if not isinstance(optional,list) or not all(isinstance(p,str) and re.fullmatch(r'[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+',p) for p in optional):
+    if not isinstance(optional,list) or not all(installable_id(p) for p in optional):
         errors.append('invalid optional plugin IDs')
     elif len(optional)!=len(set(optional)) or (isinstance(plugins,list) and any(p in plugins for p in optional)):
         errors.append('duplicate default/optional plugin IDs')
@@ -124,7 +130,7 @@ def validate(root: Path, public: bool) -> list[str]:
     if plugins_synced and optional_valid:
         extra_markets=settings.get('extraKnownMarketplaces',{})
         declared_markets=set(extra_markets.keys()) if isinstance(extra_markets,dict) else set()
-        for market in sorted({p.split('@',1)[1] for p in (*plugins,*optional) if p.split('@',1)[1] not in {'claude-plugins-official','builtin'}}):
+        for market in sorted({p.split('@',1)[1] for p in (*plugins,*optional) if p.split('@',1)[1] != 'claude-plugins-official'}):
             if market not in declared_markets:
                 errors.append('undeclared marketplace: '+market)
     for cmd in _iter_hook_commands(settings.get('hooks',{})):
@@ -144,10 +150,11 @@ def validate(root: Path, public: bool) -> list[str]:
             errors.append('invalid guarded env: '+rel)
         elif rel=='hooks/guarded-fields.json' and genv:
             senv=settings.get('env')
-            if isinstance(senv,dict) and senv:
-                for key in sorted(genv):
-                    if key not in senv:
-                        errors.append('guarded env key absent from settings.example.json: '+key)
+            for key in sorted(genv):
+                if not isinstance(senv, dict) or key not in senv:
+                    errors.append('guarded env key absent from settings.example.json: '+key)
+                elif genv[key] != senv[key]:
+                    errors.append('guarded env differs from settings.example.json: '+key)
     if 'hooks/memory-sync-config.json' in documents:
         msc=documents['hooks/memory-sync-config.json']
         if not isinstance(msc,dict) or not isinstance(msc.get('remote'),str) or not msc['remote'].strip() or not isinstance(msc.get('branch'),str) or not re.fullmatch(r'[A-Za-z0-9_-]+',msc['branch']):
@@ -158,8 +165,22 @@ def validate(root: Path, public: bool) -> list[str]:
         for target in re.findall(r'\]\((\./[^)#?\s]+)',text):
             if not (file.parent/target).exists():
                 errors.append(f'broken relative link: {rel} -> {target}')
-    if public and (settings.get('env') or settings.get('model') or settings.get('enabledPlugins')):
-        errors.append('public settings must be provider-neutral and have no enabled plugin set')
+    mcp = documents.get('config/mcp-servers.example.json', {})
+    servers = mcp.get('mcpServers', {}) if isinstance(mcp, dict) else None
+    if not isinstance(servers, dict):
+        errors.append('mcpServers must be an object')
+    else:
+        for name, server in servers.items():
+            if not isinstance(server, dict) or any(
+                key in server and type(server[key]) is not bool for key in ('disabled', '_optional')
+            ):
+                errors.append('invalid MCP entry or selection flag')
+            elif public and not server.get('disabled'):
+                errors.append('public MCP examples must be disabled')
+    if public and (settings.get('env') or settings.get('model') or settings.get('enabledPlugins')
+                   or settings.get('apiKeyHelper') or settings.get('extraKnownMarketplaces')
+                   or settings.get('hooks') or settings.get('pluginConfigs') or plugins or optional):
+        errors.append('public template must omit provider, marketplace, hook and plugin selections')
     for name,data in documents.items():
         if name.startswith('config/') and not isinstance(data,dict): errors.append('JSON object required: '+name)
     return errors

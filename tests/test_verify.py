@@ -12,6 +12,26 @@ class VerifyTests(unittest.TestCase):
             file=self.root/rel;file.parent.mkdir(parents=True,exist_ok=True);file.write_text('{}' if file.suffix=='.json' else 'placeholder',encoding='utf-8')
         self.write('config/settings.example.json',{});self.write('config/plugins.example.json',{'plugins':[]})
     def write(self,rel,obj):(self.root/rel).write_text(json.dumps(obj),encoding='utf-8')
+    def test_public_rejects_implicit_integrations(self):
+        for key in ("hooks", "pluginConfigs", "apiKeyHelper", "extraKnownMarketplaces"):
+            self.write("config/settings.example.json", {key: "fixture"})
+            self.assertTrue(verify.validate(self.root, True))
+        self.write("config/settings.example.json", {})
+        self.write("config/mcp-servers.example.json", {"mcpServers": {"demo": {"command": "node"}}})
+        self.assertIn("public MCP examples must be disabled", verify.validate(self.root, True))
+        self.assertEqual(verify.validate(self.root, False), [])
+
+    def test_guarded_defaults_match_fresh_install(self):
+        (self.root / "hooks").mkdir()
+        self.write("hooks/guarded-fields.json", {"env": {"FEATURE": "0"}})
+        self.write("config/settings.example.json", {"env": {"FEATURE": "1"}})
+        self.assertTrue(verify.validate(self.root, False))
+
+    def test_optional_ids_must_be_installable(self):
+        for name in ("a@builtin", "b@synced", "-a@market"):
+            self.write("config/plugins.example.json", {"optionalPlugins": [name]})
+            self.assertIn("invalid optional plugin IDs", verify.validate(self.root, False))
+
     def test_clean_public_fixture(self):self.assertEqual(verify.validate(self.root,True),[])
     def test_private_memory_is_public_only_failure(self):
         (self.root/'memory').mkdir();(self.root/'memory'/'personal.md').write_text('private note')

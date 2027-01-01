@@ -3,7 +3,7 @@
 [English](README.md) | 简体中文
 
 公开安全的 Claude Code 用户配置模板，可独立创建私有配置仓。模板承载可复用结构、
-零依赖状态行、跨入口目录脚手架与验证；真实记忆、个人指令、凭据、账号状态和本机路径留在私仓。
+零依赖状态行、跨入口目录脚手架与验证；真实记忆和个人指令只在私仓维护。凭据、账号状态和机器路径只留本机。
 
 ## 开始使用
 
@@ -34,8 +34,8 @@ Hook 修改后重启 Claude Code。拒绝符号链接和 Windows junction；可�
 
 | 体验 / 入口面 | 配置位置 | 对齐范围 |
 | --- | --- | --- |
-| 指令、规则、子智能体、commands/skills、hooks、权限、`attribution`、`pluginConfigs`、用户级插件 | `~/.claude/`（`CLAUDE.md`、`rules/`、`agents/`、`commands/`、`skills/`、`hooks/`、`settings.json`） | CLI、Desktop 本地 Code 标签页、IDE 扩展（VS Code / JetBrains）三端自动共享。 |
-| 工程用途 MCP | 用户级 `~/.claude.json`，项目级 `.mcp.json`。 | CLI、Desktop 本地 Code 标签页、IDE 扩展三端自动共享。 |
+| 指令、规则、子智能体、commands/skills、hooks、权限、`attribution`、`pluginConfigs`、用户级插件 | `~/.claude/`（`CLAUDE.md`、`rules/`、`agents/`、`commands/`、`skills/`、`hooks/`、`settings.json`） | CLI 与 Desktop 本地 Code 共用文件，实际加载情况需在各端和 IDE 分别核对。 |
+| 工程用途 MCP | 用户级 `~/.claude.json`，项目级 `.mcp.json`。 | 本地 Code 与 CLI 共用来源，逐端检查信任和连接状态。 |
 | 终端专属能力 | `statusLine`、Agent Teams、`-p` 脚本模式 | 仅 CLI。 |
 | Desktop Chat / Cowork 与界面状态 | 应用连接器与 `claude_desktop_config.json`、文件夹权限模式记忆 | 仅 Desktop（`claude_desktop_config.json` 中的本机 MCP 也会被本地 Code 读取）。 |
 | IDE 扩展（VS Code / JetBrains） | 内联 diff、面板与编辑器控件 | 仅扩展 UI，无需维护第二套配置文件。 |
@@ -52,7 +52,7 @@ CLAUDE.md                         可替换的公开安全指令
 rules/README.md                   模块化规则放置说明（~/.claude/rules/）
 agents/README.md                  自定义子智能体放置说明（~/.claude/agents/）
 commands/README.md                命令与技能放置说明
-config/settings.example.json      不绑定供应商的设置（attribution/deny/pluginConfigs）
+config/settings.example.json      不绑定供应商的设置（attribution/deny）
 config/mcp-servers.example.json   禁用的 MCP 占位示例
 config/plugins.example.json       默认空插件集合
 config/repository-policy.json     公私仓验证策略
@@ -62,7 +62,7 @@ hooks/guarded-fields.example.json 默认空的显式声明示例
 memory/README.md                  记忆边界说明
 docs/                             公私边界与派生仓说明
 scripts/install.py                增量安装／skills、rules、agents 与 Windows MCP 包装
-scripts/plugins.py                用户级插件检查与恢复（@builtin 过滤 + 安全 -y）
+scripts/plugins.py                用户级插件检查与恢复（@builtin 过滤 + 显式 --yes）
 scripts/verify.py                 结构、JSON、frontmatter、断链与公开边界校验
 tests/                            安装器、校验器、状态行与 Hook 回归测试
 statusline.js                     零依赖状态行（--no-optional-locks）
@@ -83,16 +83,15 @@ python -B scripts/plugins.py --install --dry-run
 python -B scripts/plugins.py --install
 ```
 
-`scripts/plugins.py` 会在用户级检查中过滤 Claude Code 内置插件（`*@builtin`），
-预检清单引用的非官方 marketplace 是否已注册，并仅对 `claude-plugins-official` 默认传入 `-y`
-（非官方市场需显式 `--yes` 或人工确认）。带固定 `ref` 的市场须写入 `extraKnownMarketplaces`
-并经 `scripts/install.py` 配置。
+用 `--only 完整插件ID` 单独选择清单内的默认或可选插件，可重复指定。`--include-optional` 会一次选中全部。
+脚本只管理 user 作用域，排除 `@builtin` 和 `@synced`，保留未选中的安装。新装或启用后会重新查询 CLI，
+状态不明时返回非零。它会先核对第三方市场，带固定 `ref` 的来源应在私仓通过 `extraKnownMarketplaces` 配置。
+所有市场的安装命令都不再自动接受执行额外命令。只有审查过来源和命令后才使用 `--yes`，最好配合 `--only`。
 
-守护器没有 `hooks/guarded-fields.json` 声明时不做修改。私仓中复制空样例并声明简短 env 清单即可启用：
-只补不存在的键，保留已有值（包括 `0`）；退休某项时移除其声明。不恢复任何权限，旧的非空 `permissions_allow`
-会被拒绝。统一通过仓库安装器部署；旧的 `node hooks/settings-guard.js --install` 不写文件，只提示新入口。
-`--check` 只读，对缺失/非法字段返回非零。模板只挂 `SessionStart`（`matcher: "startup"`）；
-私仓可另外选择 `ConfigChange`。公仓不提供自动上传记忆或自动推送 Git 的 Hook。
+公仓不注册 Hook、不指定会话保留期，指令发现遵循客户端默认值。私有派生仓需要守护器时，
+按 [Hook 配置](hooks/README.md) 显式启用。要提供按需 MCP，在私仓用真实服务替换禁用样例，
+删除 `disabled` 并标记 `"_optional": true`，用 `python -B scripts/install.py --with-mcp NAME --dry-run` 预览。
+升级时旧 Hook 和双读偏好原样保留，请在用户设置内单独复核。
 
 ## 私仓调优思路
 
@@ -103,8 +102,8 @@ python -B scripts/plugins.py --install
 - **跨宿主双读 `AGENTS.md`**：设置
   `pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles = "claude-md-and-agents-md"`
   使 Claude 原生同时读取 `CLAUDE.md` 与 `AGENTS.md`。
-- **压缩窗口与 effort**：针对 1M 模型显式考虑 `autoCompactWindow`；使用可调的 `effortLevel`，
-  审慎使用会覆盖临时选择的 effort env。
+- 默认保留客户端压缩策略，按实际网关容量核对上下文窗口。文件拒读规则无法隔离 shell 或 MCP。
+
 - **子智能体分档 vs 强锁**：`CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` 是预算锁；
   若使用按角色分档的 `agents/`（`model` + `effort` frontmatter），建议设为 `"0"`。
 - **Windows 原生 PowerShell 工具**：如需启用 `CLAUDE_CODE_USE_POWERSHELL_TOOL`，应同步对齐

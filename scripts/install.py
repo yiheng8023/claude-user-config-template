@@ -109,17 +109,25 @@ def write_file(path: Path, content: bytes, *, dry_run=False, overwrite=True, exp
     return True
 
 
-def prepare_mcp(manifest: dict, existing: dict, *, platform: str | None = None) -> tuple[dict, list[str]]:
+def prepare_mcp(manifest: dict, existing: dict, *, platform: str | None = None, with_mcp=()) -> tuple[dict, list[str]]:
     result = copy.deepcopy(existing)
     servers = result.get("mcpServers", {})
     if not isinstance(servers, dict) or not isinstance(manifest.get("mcpServers", {}), dict):
         raise ValueError("mcpServers must be an object")
     target_platform = sys.platform if platform is None else platform
     skipped = []
-    for name, server in manifest.get("mcpServers", {}).items():
+    declared = manifest.get("mcpServers", {})
+    optional = {name for name, spec in declared.items()
+                if isinstance(spec, dict) and spec.get("_optional") is True and not spec.get("disabled")}
+    unknown = set(with_mcp) - optional
+    if unknown:
+        raise ValueError("Unknown or unavailable optional MCP: " + ", ".join(sorted(unknown)))
+    for name, server in declared.items():
         if not isinstance(server, dict):
             raise ValueError("MCP entries must be objects")
-        if name in servers or server.get("disabled") is True:
+        if any(key in server and type(server[key]) is not bool for key in ("_optional", "disabled")):
+            raise ValueError(f"Invalid MCP selection flag: {name}")
+        if name in servers or server.get("disabled") or (server.get("_optional") and name not in with_mcp):
             continue
         clean = clean_template(server)
         refs = re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", json.dumps(clean))
@@ -146,7 +154,7 @@ def desktop_config_path() -> Path:
     return Path.home()/'.config'/'Claude'/'claude_desktop_config.json'
 
 
-def install(root: Path, claude_home: Path, mcp_config: Path, *, dry_run=False, overwrite_files=False, desktop_source=None, desktop_target=None) -> None:
+def install(root: Path, claude_home: Path, mcp_config: Path, *, dry_run=False, overwrite_files=False, desktop_source=None, desktop_target=None, with_mcp=()) -> None:
     safe_path(claude_home)
     safe_path(mcp_config)
     settings_path = claude_home / "settings.json"
@@ -156,18 +164,25 @@ def install(root: Path, claude_home: Path, mcp_config: Path, *, dry_run=False, o
     local_env = existing.get("env", {})
     if not isinstance(local_env, dict):
         raise ValueError("Existing settings env must be an object")
-    provider_env = {**os.environ, **local_env}
     cloud_flags = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
-    if any(k.startswith("ANTHROPIC_") and v for k, v in provider_env.items()) or any(str(provider_env.get(k, "")).lower() in {"1", "true", "yes", "on"} for k in cloud_flags):
+    def has_provider(env):
+        return (any(k.startswith("ANTHROPIC_") and v for k, v in env.items())
+                or any(str(env.get(k, "")).lower() in {"1", "true", "yes", "on"} for k in cloud_flags))
+
+    if (existing.get("model") or existing.get("apiKeyHelper") or has_provider(local_env)
+            or has_provider(os.environ)):
         # Provider setup is one unit: do not fill another provider's missing
         # model mappings into an already configured provider environment.
         defaults["env"] = {k: v for k, v in defaults.get("env", {}).items()
-                           if not k.startswith("ANTHROPIC_") and k not in
+                           if not k.startswith("ANTHROPIC_") and k not in cloud_flags and k not in
                            {"CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE"}}
-        defaults.pop("model", None)
+        for key in ("model", "apiKeyHelper", "autoCompactWindow"):
+            defaults.pop(key, None)
+    elif not (defaults.get("model") or has_provider(defaults.get("env", {}))):
+        print("No provider selected by this installer. Use local sign-in or your provider manager.")
     settings = merge_missing(existing, defaults)
     original_mcp, mcp_before = read_json_snapshot(mcp_config)
-    mcp, skipped = prepare_mcp(read_json(root / "config/mcp-servers.example.json"), original_mcp)
+    mcp, skipped = prepare_mcp(read_json(root / "config/mcp-servers.example.json"), original_mcp, with_mcp=with_mcp)
     desktop_bytes = None
     if desktop_source is not None:
         safe_path(desktop_source)
@@ -183,7 +198,9 @@ def install(root: Path, claude_home: Path, mcp_config: Path, *, dry_run=False, o
             continue
         candidates = source.rglob("*") if source.is_dir() else [source]
         for file in sorted(candidates):
-            if (file.name == "README.md" and file.parent == source) or file.name.startswith(".") or not file.is_file():
+            if (any(part.startswith(".") or ".bak-" in part or part == "__pycache__"
+                    for part in file.relative_to(root).parts)
+                    or (file.name == "README.md" and file.parent == source) or not file.is_file()):
                 continue
             safe_path(file)
             target = claude_home / file.relative_to(root)
@@ -203,7 +220,9 @@ def install(root: Path, claude_home: Path, mcp_config: Path, *, dry_run=False, o
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--with-mcp", action="append", default=[], metavar="NAME",
+                        help="also add this optional MCP server if missing (repeatable)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--overwrite-files", action="store_true", help="replace reviewed repo files with backups; keep unrelated files")
     parser.add_argument("--claude-home", type=Path, default=Path.home() / ".claude")
@@ -211,7 +230,7 @@ def main() -> None:
     parser.add_argument("--mcp-config", type=Path, default=Path.home() / ".claude.json")
     args = parser.parse_args()
     install(ROOT, args.claude_home.absolute(), args.mcp_config.absolute(),
-            dry_run=args.dry_run, overwrite_files=args.overwrite_files, desktop_source=args.desktop_config)
+            dry_run=args.dry_run, overwrite_files=args.overwrite_files, desktop_source=args.desktop_config, with_mcp=args.with_mcp)
 
 
 if __name__ == "__main__":

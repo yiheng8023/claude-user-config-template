@@ -4,8 +4,8 @@ English | [简体中文](README.zh-CN.md)
 
 Public-safe template for a private Claude Code user-configuration repository.
 It supplies reusable structure, zero-dependency status line, cross-surface
-scaffolding and validation; real memory, personal guidance, credentials, account
-state and machine paths belong in a private repository.
+scaffolding and validation. Keep real memory, personal guidance and private
+commands in a private repository. Credentials, account state and machine paths stay local.
 
 ## Start here
 
@@ -47,8 +47,8 @@ and `--mcp-config` select explicit destinations.
 
 | Experience / surface | Configuration | Alignment scope |
 | --- | --- | --- |
-| Instructions, rules, subagents, commands/skills, hooks, permissions, `attribution`, `pluginConfigs`, user plugins | `~/.claude/` (`CLAUDE.md`, `rules/`, `agents/`, `commands/`, `skills/`, `hooks/`, `settings.json`) | Shared automatically across CLI, Desktop local Code tab and IDE extensions (VS Code / JetBrains). |
-| Engineering MCP servers | User level in `~/.claude.json`; project level in `.mcp.json`. | Shared automatically across CLI, Desktop local Code tab and IDE extensions. |
+| Instructions, rules, subagents, commands/skills, hooks, permissions, `attribution`, `pluginConfigs`, user plugins | `~/.claude/` (`CLAUDE.md`, `rules/`, `agents/`, `commands/`, `skills/`, `hooks/`, `settings.json`) | Local CLI and Desktop Code share files. Verify effective behavior separately in each client and IDE. |
+| Engineering MCP servers | User level in `~/.claude.json`; project level in `.mcp.json`. | Shared by local Code and CLI. Check trust and connectivity per client. |
 | Terminal-only features | `statusLine`, Agent Teams, `-p` scripting mode | CLI only. |
 | Desktop Chat / Cowork and UI state | App connectors and `claude_desktop_config.json`, per-folder permission mode memory | Desktop only (local MCP in `claude_desktop_config.json` also reaches local Code). |
 | IDE extensions (VS Code / JetBrains) | Inline diffs, panels and editor controls | Extension UI only; no separate config set needed. |
@@ -68,7 +68,7 @@ CLAUDE.md                         Replaceable public-safe global guidance
 rules/README.md                   Modular rules placement guidance (~/.claude/rules/)
 agents/README.md                  Custom subagents placement guidance (~/.claude/agents/)
 commands/README.md                Slash command and skills placement guidance
-config/settings.example.json      Provider-neutral settings (attribution, deny, pluginConfigs)
+config/settings.example.json      Provider-neutral settings (attribution, deny)
 config/mcp-servers.example.json   Disabled MCP placeholder
 config/plugins.example.json       Empty plugin set
 config/repository-policy.json     Public/private verification policy
@@ -78,7 +78,7 @@ hooks/guarded-fields.example.json Empty opt-in declaration example
 memory/README.md                  Memory boundary placeholder
 docs/                             Private setup and public/private boundaries
 scripts/install.py                Additive installer; skills/rules/agents + Windows MCP wrap
-scripts/plugins.py                User-scope plugin check/restore (@builtin filter + safe -y)
+scripts/plugins.py                User-scope plugin check/restore (@builtin filter + explicit --yes)
 scripts/verify.py                 Structure, JSON, frontmatter, links and public-safety checks
 tests/                            Installer, validator, statusline and hook regression tests
 statusline.js                     Zero-dependency status line (--no-optional-locks)
@@ -101,23 +101,18 @@ python -B scripts/plugins.py --install --dry-run
 python -B scripts/plugins.py --install
 ```
 
-`scripts/plugins.py` filters built-in Claude Code plugins (`*@builtin`) from
-user-scope checks, verifies registration of any non-official marketplace named
-in the manifest, and passes `-y` implicitly only for `claude-plugins-official`
-(non-official marketplaces require explicit `--yes` or interactive approval).
-Marketplaces pinned with `ref` must be declared in `extraKnownMarketplaces` and
-applied via `scripts/install.py`.
+Use `--only plugin@marketplace` to select a declared default or optional plugin. Repeat for a subset,
+or use `--include-optional` for all. The script checks user scope, excludes `@builtin` and `@synced`,
+and leaves other installations alone. It rechecks CLI enablement after changes and fails on unknown state.
+It checks third-party marketplace registration first. Configure pinned refs via `extraKnownMarketplaces`
+in your private settings. No marketplace receives automatic approval for extra commands.
+Use `--yes` only after reviewing the source and command, preferably with `--only`.
 
-The guardian is inert without a `hooks/guarded-fields.json` declaration. In a
-private derivative, copy the empty example and declare a short `env` map. It
-fills absent keys only and preserves explicit values, including `0`. Remove a
-declaration to retire it. Permissions are never restored; nonempty legacy
-`permissions_allow` is rejected. Deploy through the repository installer;
-`node hooks/settings-guard.js --install` makes no writes and directs you there.
-`--check` is read-only and returns nonzero for missing/invalid fields.
-The template wires `SessionStart` with `matcher: "startup"` only; a private
-derivative can also add `ConfigChange`. No memory upload or automatic Git push
-hook ships here.
+The public template registers no hooks, leaves session retention to the client and uses native instruction
+discovery. To opt in, see [guardian setup](hooks/README.md). To offer an optional MCP in a private fork,
+replace the placeholder, remove `disabled`, set `"_optional": true` and preview with
+`python -B scripts/install.py --with-mcp NAME --dry-run`. Review any existing startup hooks and dual-file
+preferences separately. Upgrades preserve them.
 
 ## Tuning decisions for private derivatives
 
@@ -132,9 +127,8 @@ Keep decisions tied to the actual provider and workload:
 - **Cross-agent instructions**: enabling
   `pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles = "claude-md-and-agents-md"`
   lets Claude read both `CLAUDE.md` and `AGENTS.md`.
-- **Compaction and effort**: set `autoCompactWindow` deliberately for 1M
-  models (default compaction can otherwise trigger earlier), and prefer
-  adjustable `effortLevel` over a global env override.
+- Keep native compaction until you verify gateway capacity. File-tool deny rules cannot isolate shell or MCP access.
+
 - **Subagent models**: forcing a single model via
   `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` is a budget guard; set `"0"` when using
   role-tiered custom `agents/` (`model` + `effort` frontmatter) so each agent

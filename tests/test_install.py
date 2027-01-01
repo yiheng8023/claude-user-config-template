@@ -138,4 +138,59 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(linux_result['mcpServers']['pw'],{'command':'npx','args':['-y','pkg']})
         self.assertEqual(linux_result['mcpServers']['ft'],{'command':'uvx','args':['mcp-server-fetch']})
 
+    def test_shipped_restore_keeps_routes_local_and_optional_integrations_out(self):
+        with unittest.mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(io.StringIO()):
+            install.install(install.ROOT, self.live, self.mcp)
+        settings = json.loads((self.live / "settings.json").read_bytes())
+        self.assertFalse(any(key.startswith("ANTHROPIC_") for key in settings.get("env", {})))
+        self.assertNotIn("autoCompactWindow", settings)
+        self.assertNotIn("model", settings)
+        servers = json.loads(self.mcp.read_bytes()).get("mcpServers", {}) if self.mcp.exists() else {}
+        manifest = json.loads((install.ROOT / "config/mcp-servers.example.json").read_bytes())
+        for name, entry in manifest["mcpServers"].items():
+            if entry.get("disabled") or entry.get("_optional"):
+                self.assertNotIn(name, servers)
+
+    def test_optional_mcp_is_selected_by_name_without_changing_existing(self):
+        manifest = {"mcpServers": {"extra": {"_optional": True, "command": "node"},
+                                   "other": {"_optional": True, "command": "uvx"},
+                                   "off": {"disabled": True, "_optional": True}}}
+        self.write(self.root / "config/mcp-servers.example.json", manifest)
+        for key in ("typo", "off"):
+            with self.assertRaises(ValueError):
+                self.run_install(with_mcp=[key])
+            self.assertFalse(self.live.exists())
+        self.run_install()
+        self.assertFalse(self.mcp.exists())
+        self.run_install(with_mcp=["extra"])
+        self.assertEqual(json.loads(self.mcp.read_text()), {"mcpServers": {"extra": {"command": "node"}}})
+        self.write(self.mcp, {"mcpServers": {"extra": {"command": "mine"}}})
+        self.run_install(with_mcp=["extra"])
+        self.assertEqual(json.loads(self.mcp.read_text())["mcpServers"]["extra"]["command"], "mine")
+
+    def test_invalid_optional_flag_fails_before_install(self):
+        for flag in ("disabled", "_optional"):
+            with self.assertRaises(ValueError):
+                install.prepare_mcp({"mcpServers": {"demo": {flag: "false"}}}, {})
+
+    def test_provider_selection_is_not_masked_by_local_empty_value_or_helper(self):
+        self.write(self.root / "config/settings.example.json",
+                   {"env": {"ANTHROPIC_BASE_URL": "example", "CLAUDE_CODE_USE_VERTEX": "1"},
+                    "autoCompactWindow": 300000, "model": "sonnet"})
+        for shell, local in [({}, {"apiKeyHelper": "example"}), ({}, {"model": "custom"}),
+                             ({"ANTHROPIC_BASE_URL": "mine"}, {"env": {"ANTHROPIC_BASE_URL": ""}})]:
+            self.write(self.live / "settings.json", local)
+            with unittest.mock.patch.dict(os.environ, shell, clear=True):
+                self.run_install()
+            result = json.loads((self.live / "settings.json").read_text())
+            self.assertEqual(result.get("env", {}), local.get("env", {}))
+            self.assertEqual(result.get("model"), local.get("model"))
+            self.assertNotIn("autoCompactWindow", result)
+
+    def test_ignored_backups_and_hidden_work_files_are_not_deployed(self):
+        for name in ("owned.js.bak-123", ".work/file.js", "__pycache__/old.pyc"):
+            self.write(self.root / "hooks" / name, {})
+        self.run_install()
+        self.assertEqual([p.name for p in (self.live / "hooks").iterdir()], ["owned.js"])
+
 if __name__=='__main__':unittest.main()

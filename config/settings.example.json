@@ -5,7 +5,6 @@
     "pr": "",
     "sessionUrl": false
   },
-  "cleanupPeriodDays": 90,
   "permissions": {
     "deny": [
       "Read(**/.env)",
@@ -15,30 +14,8 @@
       "Read(**/*.key)"
     ]
   },
-  "pluginConfigs": {
-    "cc-plugin-agents-md@builtin": {
-      "options": {
-        "instructionFiles": "claude-md-and-agents-md"
-      }
-    }
-  },
   "statusLine": {
     "type": "command",
     "command": "node \"__CLAUDE_HOME__/statusline.js\""
-  },
-  "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "startup",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"__CLAUDE_HOME__/hooks/settings-guard.js\"",
-            "timeout": 15
-          }
-        ]
-      }
-    ]
-  },
-  "env": {}
+  }
 }

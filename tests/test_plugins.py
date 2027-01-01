@@ -26,6 +26,7 @@ class PluginTests(unittest.TestCase):
             file=Path(td)/'manifest.json';file.write_text(json.dumps({'plugins':['core@market'],'optionalPlugins':['cloud@market']}))
             with patch.object(plugins,'MANIFEST',file):
                 self.assertEqual(plugins.load_manifest(),['core@market']);self.assertEqual(plugins.load_manifest(True),['core@market','cloud@market'])
+    @patch.object(sys, 'argv', ['plugins.py', '--check'])
     def test_empty_template_needs_no_cli(self):
         with patch.object(plugins,'load_manifest',return_value=[]),patch.object(plugins,'installed_plugins',side_effect=AssertionError('CLI should not run')):
             self.assertEqual(plugins.main(),0)
@@ -36,7 +37,7 @@ class PluginTests(unittest.TestCase):
             with patch.object(sys,'argv',argv),patch.object(plugins,'load_manifest',return_value=desired),patch.object(plugins,'registered_marketplaces',return_value={'custom'}),patch.object(plugins,'load_extra_marketplaces',return_value={}),patch.object(plugins,'installed_plugins',return_value={}),contextlib.redirect_stdout(buf):
                 self.assertEqual(plugins.main(),0)
             out=buf.getvalue()
-            self.assertIn('claude plugin install core@claude-plugins-official --scope user -y',out)
+            self.assertIn('claude plugin install core@claude-plugins-official --scope user' + (' -y' if expect_custom_yes else '') + '\n',out)
             if expect_custom_yes:
                 self.assertIn('claude plugin install addon@custom --scope user -y',out)
             else:
@@ -55,4 +56,47 @@ class PluginTests(unittest.TestCase):
         with patch.object(sys,'argv',['plugins.py','--install','--dry-run']),patch.object(plugins,'load_manifest',return_value=desired),patch.object(plugins,'registered_marketplaces',return_value=set()),patch.object(plugins,'load_extra_marketplaces',return_value={'custom':{'source':{'source':'github','repo':'owner/repo'}}}),patch.object(plugins,'installed_plugins',return_value={}),contextlib.redirect_stdout(buf):
             self.assertEqual(plugins.main(),0)
         self.assertIn('[dry-run] claude plugin marketplace add owner/repo --scope user --json',buf.getvalue())
+    def test_only_restricts_install_and_rejects_unknown_before_cli(self):
+        with patch.object(plugins, "load_manifest", return_value=["a@market", "b@market"]), \
+                patch.object(plugins, "registered_marketplaces", return_value={"market"}), \
+                patch.object(plugins, "installed_plugins", return_value={}) as inventory:
+            with patch.object(sys, "argv", ["plugins.py", "--install", "--only", "x@market"]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                plugins.main()
+            inventory.assert_not_called()
+            output = io.StringIO()
+            with patch.object(sys, "argv", ["plugins.py", "--install", "--only", "b@market", "--dry-run"]), \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(plugins.main(), 0)
+            self.assertIn("install b@market", output.getvalue())
+            self.assertNotIn("a@market", output.getvalue())
+
+    def test_successful_command_requires_enabled_user_record(self):
+        name = "core@claude-plugins-official"
+        with patch.object(plugins, "load_manifest", return_value=[name]), \
+                patch.object(sys, "argv", ["plugins.py", "--install"]), \
+                patch.object(plugins, "installed_plugins", return_value={}), \
+                patch.object(plugins, "run_claude") as run, contextlib.redirect_stdout(io.StringIO()):
+            run.return_value.returncode = 0
+            for enabled in (None, False, True):
+                run.return_value.stdout = json.dumps([{"id": name, "scope": "user", "enabled": enabled}])
+                self.assertEqual(plugins.main(), 0 if enabled else 1)
+
+    def test_unknown_state_in_fallback_is_not_auto_enabled(self):
+        with tempfile.TemporaryDirectory() as td, patch.object(plugins, "CLAUDE_HOME", Path(td)):
+            registry = Path(td) / "plugins/installed_plugins.json"
+            registry.parent.mkdir()
+            registry.write_text(json.dumps({"plugins": {
+                key: [{"scope": "user"}] for key in ("a@market", "b@builtin", "c@synced")}}))
+            state = plugins.installed_from_files()
+            self.assertEqual(list(state), ["a@market"])
+            self.assertIsNone(state["a@market"]["enabled"])
+            with patch.object(plugins, "load_manifest", return_value=["a@market"]), \
+                    patch.object(plugins, "installed_plugins", return_value=state), \
+                    patch.object(plugins, "registered_marketplaces", return_value={"market"}), \
+                    patch.object(plugins, "run_claude") as run, \
+                    patch.object(sys, "argv", ["plugins.py", "--install"]), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(plugins.main(), 1)
+                run.assert_not_called()
+
 if __name__=='__main__':unittest.main()
