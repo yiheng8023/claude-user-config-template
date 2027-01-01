@@ -148,7 +148,14 @@ def prepare_mcp(manifest: dict, existing: dict, *, platform: str | None = None, 
 
 def desktop_config_path() -> Path:
     if sys.platform == 'win32':
-        return Path(os.environ.get('APPDATA', str(Path.home()/'AppData'/'Roaming')))/'Claude'/'claude_desktop_config.json'
+        local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        roaming = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        # The local Claude file may be a deployment-mode selector, not preferences.
+        # Never guess the active profile or replace the selector.
+        if ((local / "Claude" / "claude_desktop_config.json").exists()
+                or (local / "Claude-3p").exists() or (roaming / "Claude-3p").exists()):
+            raise ValueError("Multiple Desktop locations possible. Specify --desktop-dir for the active profile.")
+        return roaming / "Claude" / "claude_desktop_config.json"
     if sys.platform == 'darwin':
         return Path.home()/'Library'/'Application Support'/'Claude'/'claude_desktop_config.json'
     return Path.home()/'.config'/'Claude'/'claude_desktop_config.json'
@@ -186,10 +193,23 @@ def install(root: Path, claude_home: Path, mcp_config: Path, *, dry_run=False, o
     desktop_bytes = None
     if desktop_source is not None:
         safe_path(desktop_source)
-        _, desktop_bytes = read_json_snapshot(desktop_source)
+        desktop_data, desktop_bytes = read_json_snapshot(desktop_source)
+        if desktop_bytes is None:
+            raise FileNotFoundError("Desktop configuration source does not exist")
+        if "inferenceGatewayApiKey" in desktop_data or "inferenceProvider" in desktop_data:
+            raise ValueError("Expected Desktop preferences, not a provider profile")
+        if desktop_target is None and desktop_data.get("deploymentMode") == "3p":
+            raise ValueError("Specify --desktop-dir for third-party Desktop preferences")
         desktop_target = desktop_target or desktop_config_path()
         safe_path(desktop_target)
-        desktop_before = desktop_target.read_bytes() if desktop_target.exists() else None
+        current, desktop_before = read_json_snapshot(desktop_target)
+        if current.keys() == {"deploymentMode"} or desktop_data.keys() == {"deploymentMode"}:
+            raise ValueError("Refusing to replace a Desktop deployment selector")
+        if desktop_before is not None and ((current.get("deploymentMode") == "3p")
+                                           != (desktop_data.get("deploymentMode") == "3p")):
+            raise ValueError("Source and target Desktop modes differ")
+    elif desktop_target is not None:
+        raise ValueError("A Desktop target requires --desktop-config")
     # Preflight all sources and targets before changing any live files.
     files = []
     for name in ("CLAUDE.md", "statusline.js", "rules", "agents", "commands", "skills", "hooks"):
@@ -227,10 +247,20 @@ def main() -> None:
     parser.add_argument("--overwrite-files", action="store_true", help="replace reviewed repo files with backups; keep unrelated files")
     parser.add_argument("--claude-home", type=Path, default=Path.home() / ".claude")
     parser.add_argument("--desktop-config", type=Path, help="explicit local desktop JSON to restore with backup")
+    parser.add_argument("--desktop-dir", type=Path, help="active Desktop preferences directory, used with --desktop-config")
     parser.add_argument("--mcp-config", type=Path, default=Path.home() / ".claude.json")
     args = parser.parse_args()
-    install(ROOT, args.claude_home.absolute(), args.mcp_config.absolute(),
-            dry_run=args.dry_run, overwrite_files=args.overwrite_files, desktop_source=args.desktop_config, with_mcp=args.with_mcp)
+    target = None
+    if args.desktop_dir is not None:
+        if not args.desktop_config or not args.desktop_dir.is_dir():
+            parser.error("--desktop-dir requires an existing directory and --desktop-config")
+        target = args.desktop_dir.absolute() / "claude_desktop_config.json"
+    try:
+        install(ROOT, args.claude_home.absolute(), args.mcp_config.absolute(),
+                dry_run=args.dry_run, overwrite_files=args.overwrite_files,
+                desktop_source=args.desktop_config, desktop_target=target, with_mcp=args.with_mcp)
+    except (ValueError, OSError, RuntimeError) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

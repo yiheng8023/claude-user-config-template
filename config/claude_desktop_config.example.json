@@ -1,4 +1,4 @@
 {
-  "_comment": "Local MCP here reaches Desktop Chat and local Code sessions. Use the shared Claude Code MCP settings for tools needed in both CLI and local Code. Restore reviewed local Desktop JSON with scripts/install.py --desktop-config <local-file>.",
+  "_comment": "Structure only. Keep shared MCP servers in Claude Code settings. Restore reviewed Desktop preferences with --desktop-config FILE --desktop-dir DIR. Never use this example or a provider profile as a live backup.",
   "mcpServers": {}
 }

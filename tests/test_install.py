@@ -65,6 +65,52 @@ class InstallTests(unittest.TestCase):
         settings=json.loads((self.live/'settings.json').read_text())
         self.assertNotIn('ANTHROPIC_MODEL',settings['env']);self.assertNotIn('CLAUDE_CODE_SUBAGENT_MODEL',settings['env']);self.assertNotIn('model',settings)
         self.assertEqual(settings['env']['SAFE_FLAG'],'1')
+    def test_windows_desktop_path_requires_choice_for_multiple_locations(self):
+        roaming, local = self.base / "roaming", self.base / "local"
+        env = {"APPDATA": str(roaming), "LOCALAPPDATA": str(local)}
+        with unittest.mock.patch.object(install.sys, "platform", "win32"), unittest.mock.patch.dict(os.environ, env):
+            self.assertEqual(install.desktop_config_path(), roaming / "Claude/claude_desktop_config.json")
+            (local / "Claude-3p").mkdir(parents=True)
+            source = self.base / "desktop.json"
+            self.write(source, {"preferences": {}})
+            with self.assertRaisesRegex(ValueError, "--desktop-dir"):
+                self.run_install(desktop_source=source)
+            self.assertFalse(self.live.exists())
+
+    def test_desktop_dir_restores_selected_preferences_only(self):
+        profile = self.base / "active profile"
+        target = profile / "claude_desktop_config.json"
+        self.write(target, {"deploymentMode": "3p", "preferences": {"value": 1}})
+        source = self.base / "reviewed.json"
+        self.write(source, {"deploymentMode": "3p", "preferences": {"value": 2}})
+        args = ["install.py", "--claude-home", str(self.live), "--mcp-config", str(self.mcp),
+                "--desktop-config", str(source), "--desktop-dir", str(profile)]
+        with unittest.mock.patch.object(install, "ROOT", self.root), contextlib.redirect_stdout(io.StringIO()):
+            before = target.read_bytes()
+            with unittest.mock.patch.object(install.sys, "argv", args + ["--dry-run"]):
+                install.main()
+            self.assertEqual(target.read_bytes(), before)
+            with unittest.mock.patch.object(install.sys, "argv", args):
+                install.main()
+            self.assertEqual(target.read_bytes(), source.read_bytes())
+            self.assertEqual([p.read_bytes() for p in profile.glob("*.bak-*")], [before])
+
+    def test_invalid_desktop_input_aborts_before_other_writes(self):
+        source, target = self.base / "source.json", self.base / "active.json"
+        with self.assertRaises(FileNotFoundError):
+            self.run_install(desktop_source=source, desktop_target=target)
+        for data, existing in [({"inferenceProvider": "gateway"}, {}),
+                               ({"preferences": {}}, {"deploymentMode": "3p"}),
+                               ({"deploymentMode": "3p"}, {"preferences": {}}),
+                               ({"deploymentMode": "3p", "preferences": {}}, {"preferences": {}}),
+                               ({"preferences": {}}, {"deploymentMode": "3p", "preferences": {}})]:
+            self.write(source, data)
+            self.write(target, existing)
+            with self.assertRaises(ValueError):
+                self.run_install(desktop_source=source, desktop_target=target)
+            self.assertEqual(json.loads(target.read_bytes()), existing)
+        self.assertFalse(self.live.exists())
+
     def test_desktop_restore_is_explicit_and_backed_up(self):
         source=self.base/'desktop-local.json';target=self.base/'desktop-live.json'
         self.write(source,{'mcpServers':{}});self.write(target,{'old':True})

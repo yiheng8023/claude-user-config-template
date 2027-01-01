@@ -40,10 +40,26 @@ Hook 修改后重启 Claude Code。拒绝符号链接和 Windows junction；可�
 | Desktop Chat / Cowork 与界面状态 | 应用连接器与 `claude_desktop_config.json`、文件夹权限模式记忆 | 仅 Desktop（`claude_desktop_config.json` 中的本机 MCP 也会被本地 Code 读取）。 |
 | IDE 扩展（VS Code / JetBrains） | 内联 diff、面板与编辑器控件 | 仅扩展 UI，无需维护第二套配置文件。 |
 
-`--desktop-config <本地JSON>` 用于显式恢复该本机文件并备份原件。供应商路由、Desktop 模型选择和
+日常安装不写 Desktop。恢复时先退出 Desktop，使用本机已审查的完整偏好文件和实际配置目录。
+`python -B scripts/install.py --desktop-config FILE --desktop-dir DIR --dry-run` 预览后去掉 `--dry-run`。
+这会备份并整体替换指定目录里的 `claude_desktop_config.json`。第三方模式或 Windows 多目录时
+须明确目标。不要选择部署模式文件、供应商配置或仓库样例。凭据和备份只留本机。
+
+供应商路由、Desktop 模型选择和
 文件夹权限模式可能不同。用同一目录打开两端，通过 `/status` 对照配置、模型与插件/MCP 清单。
 Desktop 应用、其 Code 运行时、IDE 扩展与独立 CLI 各自更新。
 参见 [Claude Code 桌面配置文档](https://code.claude.com/docs/en/desktop#shared-configuration)。
+
+### 三端核对
+
+- CLI、本机 Desktop Code 与本机 VS Code 扩展优先共用用户配置。在同一项目开新会话，核对指令、权限、
+  模型和推理强度，再等 MCP 完成连接后比较用户级插件与服务。内置工具、界面状态和远程环境单独核对。
+- VS Code 通过共享 `env` 读取供应商设置。检查 `claudeCode.environmentVariables` 与工作区覆盖。
+  已使用外部认证时可设置 `claudeCode.disableLoginPrompt`，无需复制密钥。
+- 第三方 Desktop 的 `defaultModelEffort` 可以和共享 `effortLevel` 对齐。它也影响 Chat 和 Cowork，
+  手动选择的偏好可能优先。恢复偏好文件不会恢复网关或模型映射。
+
+[VS Code 配置](https://code.claude.com/docs/en/vs-code) · [Desktop 模型与推理强度](https://claude.com/docs/third-party/claude-desktop/models)
 
 ## 目录结构
 

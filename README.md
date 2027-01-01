@@ -53,13 +53,31 @@ and `--mcp-config` select explicit destinations.
 | Desktop Chat / Cowork and UI state | App connectors and `claude_desktop_config.json`, per-folder permission mode memory | Desktop only (local MCP in `claude_desktop_config.json` also reaches local Code). |
 | IDE extensions (VS Code / JetBrains) | Inline diffs, panels and editor controls | Extension UI only; no separate config set needed. |
 
-Use `--desktop-config <local-json-file>` for an explicit restore of the local
-Desktop file with a backup. Provider routing, the Desktop model picker and
+Normal installation leaves Desktop untouched. Quit Desktop before restoring a reviewed, complete local
+preferences file. Preview with `python -B scripts/install.py --desktop-config FILE --desktop-dir DIR --dry-run`.
+Omit `--dry-run` to back up and replace `claude_desktop_config.json` in that directory. Specify the active
+directory for third-party mode or ambiguous Windows locations. Keep backups local. Never use the deployment
+selector, a provider profile or the example file as the source.
+
+Provider routing, the Desktop model picker and
 folder permission mode can differ. Compare `/status` in the same folder across
 CLI and Desktop and check their plugin and MCP inventories. The Desktop app,
 its internal Code runtime, IDE extensions and CLI update independently. For
 details, see
 [Claude Code desktop configuration](https://code.claude.com/docs/en/desktop#shared-configuration).
+
+### Check local client alignment
+
+- Start new sessions in the same project in the CLI, Desktop Code and VS Code. Compare instructions, permissions,
+  model and effort. Wait for MCP connections before comparing servers and user plugins. Check bundled tools,
+  UI preferences and remote environments separately.
+- Keep provider variables in shared user `env`. Review VS Code workspace overrides and
+  `claudeCode.environmentVariables`. With external authentication, consider `claudeCode.disableLoginPrompt`
+  without duplicating credentials.
+- Third-party Desktop can align `defaultModelEffort` with shared `effortLevel`. This also affects Chat and Cowork.
+  Remembered choices may take precedence. Restoring preferences does not restore gateways or model mappings.
+
+[VS Code settings](https://code.claude.com/docs/en/vs-code) · [Desktop models and effort](https://claude.com/docs/third-party/claude-desktop/models)
 
 ## Layout
 
